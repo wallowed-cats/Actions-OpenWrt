@@ -1,0 +1,115 @@
+name: Build ZWRT Firmware (ZTE F7005MV3)
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - '.github/workflows/build-zwrt-f7005mv3.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  TZ: Asia/Shanghai
+
+jobs:
+  build:
+    name: Build zte_f7005mv3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune -af
+          df -h /
+
+      - name: Checkout build scripts
+        uses: actions/checkout@v4
+
+      - name: Clone ZWRT source (fxfall)
+        run: |
+          git clone --depth 1 https://github.com/fxfall/ZWRT.git zwrt
+          cd zwrt
+          echo "SRC_COMMIT=$(git rev-parse HEAD)" >> $GITHUB_ENV
+          echo "Source commit: $SRC_COMMIT"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk gettext gcc-multilib \
+            g++-multilib git gnutls-dev gperf haveged help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev \
+            libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
+            libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano \
+            ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools python3-setuptools qemu-utils re2c rsync scons squashfs-tools subversion swig \
+            texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Update & install feeds
+        working-directory: zwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure for F7005MV3
+        working-directory: zwrt
+        run: |
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          EOF
+          make defconfig
+          echo "--- selected device ---"
+          grep -E '^CONFIG_TARGET_zte_zx279133_DEVICE_' .config
+
+      - name: Download sources
+        working-directory: zwrt
+        run: make download -j8 || make download -j1
+
+      - name: Build firmware
+        working-directory: zwrt
+        run: make -j$(nproc) || make -j1 V=s
+
+      - name: Collect firmware
+        id: collect
+        run: |
+          echo "--- all built files ---"
+          find zwrt/bin/targets/zte/zx279133/ -maxdepth 1 -type f 2>/dev/null || true
+          mkdir -p firmware
+          find zwrt/bin/targets/zte/zx279133/ -maxdepth 1 -type f \( -name '*f7005mv3*.bin' -o -name '*f7005mv3*.itb' \) -exec cp {} firmware/ \; 2>/dev/null || true
+          ls -lh firmware
+          echo "count=$(ls firmware | wc -l)" >> $GITHUB_OUTPUT
+          cd firmware && sha256sum * > SHA256.txt && cat SHA256.txt
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        if: steps.collect.outputs.count != '0'
+        with:
+          name: zwrt-f7005mv3-firmware
+          path: firmware/*
+          if-no-files-found: error
+
+      - name: Publish release
+        if: steps.collect.outputs.count != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="zwrt-f7005mv3-$(date +%Y%m%d-%H%M)"
+          cat > notes.md <<EOF
+          ## ZWRT 固件 - ZTE ZXHN F7005MV3 (ZX279133)
+
+          - 源码: https://github.com/fxfall/ZWRT (commit $SRC_COMMIT)
+          - Target: zte/zx279133, Profile: zte_f7005mv3
+          - 包含 initramfs.itb 与 squashfs-sysupgrade.bin
+          - 刷机前请完整备份原厂分区并核对 SHA256.txt
+          EOF
+          gh release create "$TAG" firmware/*.bin firmware/*.itb firmware/SHA256.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "ZWRT F7005MV3 固件 $TAG" \
+            --notes-file notes.md
+          echo "RELEASE_URL=https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" >> $GITHUB_ENV
