@@ -29,9 +29,9 @@ jobs:
       - name: Checkout build scripts
         uses: actions/checkout@v4
 
-      - name: Clone ZWRT source (fxfall)
+      - name: Clone ZWRT source (own fork)
         run: |
-          git clone --depth 1 https://github.com/fxfall/ZWRT.git zwrt
+          git clone --depth 1 https://github.com/wallowed-cats/ZWRT.git zwrt
           cd zwrt
           echo "SRC_COMMIT=$(git rev-parse HEAD)" >> $GITHUB_ENV
           echo "Source commit: $SRC_COMMIT"
@@ -103,7 +103,8 @@ jobs:
           cat > notes.md <<EOF
           ## ZWRT 固件 - ZTE ZXHN F7005MV3 (ZX279133)
 
-          - 源码: https://github.com/fxfall/ZWRT (commit $SRC_COMMIT)
+          - 源码: https://github.com/wallowed-cats/ZWRT (fork of fxfall/ZWRT)
+          - 源码 commit: $SRC_COMMIT
           - Target: zte/zx279133, Profile: zte_f7005mv3
           - 包含 initramfs.itb 与 squashfs-sysupgrade.bin
           - 刷机前请完整备份原厂分区并核对 SHA256.txt
